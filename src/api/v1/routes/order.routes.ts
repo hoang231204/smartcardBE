@@ -6,7 +6,7 @@ const router = Router();
 
 router.use(authenticateJWT);
 
-router.post('/', authorizeRoles('CANTEEN_STAFF', 'ADMIN'), createOrder);
+router.post('/', authorizeRoles('CANTEEN_STAFF', 'ADMIN', 'STUDENT'), createOrder);
 router.get('/:id', authorizeRoles('CANTEEN_STAFF', 'ADMIN', 'STUDENT'), getOrderById);
 
 export default router;

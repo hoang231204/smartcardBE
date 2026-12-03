@@ -50,8 +50,18 @@ export async function issueCard(params: {
   studentId: string;
   initialPin: string;
   profile?: string;
+  appletAid?: string;
 }): Promise<IssuedCardResult> {
-  const { studentId, initialPin, profile = 'STUDENT_CARD_V1' } = params;
+  const {
+    studentId,
+    initialPin,
+    profile = 'STUDENT_CARD_V1',
+    appletAid = DEFAULT_APPLET_AID,
+  } = params;
+  const normalizedAid = appletAid.replace(/\s+/g, '').toUpperCase();
+  if (!/^[0-9A-F]{10,32}$/.test(normalizedAid) || normalizedAid.length % 2 !== 0) {
+    throw new AppError('appletAid must be 5-16 bytes valid HEX (10-32 chars)', 400, 'INVALID_AID');
+  }
 
   const student = await Student.findByPk(studentId);
   if (!student) {
@@ -71,7 +81,7 @@ export async function issueCard(params: {
   const card = await Card.create({
     cardId,
     studentId,
-    appletAid: DEFAULT_APPLET_AID,
+    appletAid: normalizedAid,
     lastCounter: 0,
     cardStatus: 'INIT',
     pinBlocked: false,
@@ -84,7 +94,7 @@ export async function issueCard(params: {
   try {
     // 2. Install Applet
     const installed = await simulatorClient.installApplet(session.sessionId, {
-      appletAid: DEFAULT_APPLET_AID,
+      appletAid: normalizedAid,
     });
     await card.update({ simulatorStatus: installed.status });
 
@@ -93,7 +103,7 @@ export async function issueCard(params: {
       sessionId: session.sessionId,
       cardId,
       commandName: 'SELECT',
-      commandHex: encodeSelect(DEFAULT_APPLET_AID),
+      commandHex: encodeSelect(normalizedAid),
     });
 
     // 4. INITIALIZE_CARD

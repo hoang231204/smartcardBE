@@ -8,10 +8,13 @@ interface CreateOrderItemInput {
 }
 
 export async function createOrder(req: Request, res: Response): Promise<void> {
-  const { studentId = null, items } = req.body as {
+  const body = req.body as {
     studentId?: string | null;
     items?: CreateOrderItemInput[];
   };
+  const studentId =
+    req.user?.role === 'STUDENT' ? (req.user.studentId ?? null) : (body.studentId ?? null);
+  const items = body.items;
 
   if (!Array.isArray(items) || items.length === 0) {
     throw new AppError('items array is required and must not be empty', 400, 'INVALID_REQUEST');

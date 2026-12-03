@@ -1,11 +1,14 @@
 import { Router } from 'express';
 import {
   handleChangePin,
+  handleGetCardById,
   handleGetPinStatus,
   handleIssueCard,
+  handleListCards,
   handleResetCard,
   handleScanCard,
   handleTerminateSession,
+  handleUpdateCardStatus,
   handleVerifyPin,
 } from '../controllers/card.controller';
 import { authenticateJWT, authorizeRoles } from '../middlewares/auth.middleware';
@@ -14,8 +17,13 @@ const router = Router();
 
 router.use(authenticateJWT);
 
+// Card listing & detail
+router.get('/', authorizeRoles('ADMIN', 'CANTEEN_STAFF', 'STUDENT'), handleListCards);
+router.get('/:id', authorizeRoles('ADMIN', 'CANTEEN_STAFF', 'STUDENT'), handleGetCardById);
+
 // Admin card management
 router.post('/issue', authorizeRoles('ADMIN'), handleIssueCard);
+router.patch('/:id/status', authorizeRoles('ADMIN'), handleUpdateCardStatus);
 router.delete('/:id/session', authorizeRoles('ADMIN'), handleTerminateSession);
 
 // Card scanning & session reset
