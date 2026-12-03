@@ -9,6 +9,14 @@ export const sequelize = new Sequelize(
     host: env.db.host,
     port: env.db.port,
     dialect: env.db.dialect,
+    dialectOptions: env.db.ssl
+      ? {
+          ssl: {
+            require: true,
+            rejectUnauthorized: false,
+          },
+        }
+      : undefined,
     timezone: '+07:00',
     logging: false, // Change to console.log to debug SQL queries
     define: {

@@ -7,6 +7,16 @@ const baseConfig = {
   host: process.env.MYSQL_HOST || process.env.DB_HOST || '127.0.0.1',
   port: Number(process.env.MYSQL_PORT || process.env.DB_PORT || 3306),
   dialect: process.env.DB_DIALECT || 'mysql',
+  ...(process.env.MYSQL_SSL === 'true'
+    ? {
+        dialectOptions: {
+          ssl: {
+            require: true,
+            rejectUnauthorized: false,
+          },
+        },
+      }
+    : {}),
 };
 
 module.exports = {

@@ -12,6 +12,7 @@ export const env = {
     user: process.env.MYSQL_USER ?? process.env.DB_USER ?? 'root',
     pass: process.env.MYSQL_PASSWORD ?? process.env.DB_PASS ?? '',
     dialect: (process.env.DB_DIALECT ?? 'mysql') as 'mysql',
+    ssl: process.env.MYSQL_SSL === 'true',
   },
   profileAesKey: process.env.PROFILE_AES_KEY ?? '',
   simulator: {
