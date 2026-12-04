@@ -1,4 +1,11 @@
 import { Router } from 'express';
+import {
+  createAdminUser,
+  deleteAdminUser,
+  listAdminUsers,
+  updateAdminUser,
+  updateAdminUserStatus,
+} from '../controllers/adminUser.controller';
 import { handleAdminTopUp } from '../controllers/wallet.controller';
 import { authenticateJWT, authorizeRoles } from '../middlewares/auth.middleware';
 import { ApduLog } from '../models';
@@ -8,6 +15,12 @@ const router = Router();
 router.use(authenticateJWT, authorizeRoles('ADMIN'));
 
 router.post('/wallets/top-up', handleAdminTopUp);
+
+router.get('/users', listAdminUsers);
+router.post('/users', createAdminUser);
+router.put('/users/:id', updateAdminUser);
+router.patch('/users/:id/status', updateAdminUserStatus);
+router.delete('/users/:id', deleteAdminUser);
 
 router.get('/apdu-logs', async (req, res) => {
   const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 50));

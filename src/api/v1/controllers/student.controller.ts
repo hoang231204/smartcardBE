@@ -1,7 +1,19 @@
 import bcrypt from 'bcryptjs';
 import { Request, Response } from 'express';
+import { Op } from 'sequelize';
 import { AppError } from '../middlewares/errorHandler';
-import { Card, sequelize, Student, User, Wallet } from '../models';
+import {
+  ApduLog,
+  Card,
+  Order,
+  OrderItem,
+  PaymentChallenge,
+  sequelize,
+  Student,
+  Transaction,
+  User,
+  Wallet,
+} from '../models';
 import { ensureAppletSelected, sendApduCommand } from '../services/apdu.service';
 import { decryptProfile, encryptProfile } from '../utils/aesCrypto';
 import { decodeCardStatus, encodeGetCardStatus } from '../utils/apduCodec';
@@ -14,6 +26,7 @@ export interface StudentProfilePayload {
   className?: string;
   academicYear?: string;
   status?: 'ACTIVE' | 'SUSPENDED' | 'GRADUATED';
+  walletStatus?: 'ACTIVE' | 'SUSPENDED';
 }
 
 function safeDecryptProfile(student: Student): StudentProfilePayload {
@@ -196,6 +209,7 @@ export async function updateStudent(req: Request, res: Response): Promise<void> 
     academicYear:
       body.academicYear !== undefined ? body.academicYear.trim() : (current.academicYear ?? ''),
     status: body.status ?? current.status ?? 'ACTIVE',
+    ...(current.walletStatus ? { walletStatus: current.walletStatus } : {}),
   };
 
   if (!nextProfile.fullName) {
@@ -225,6 +239,115 @@ export async function updateStudent(req: Request, res: Response): Promise<void> 
       createdAt: student.createdAt,
       updatedAt: student.updatedAt,
     },
+  });
+}
+
+/**
+ * PATCH /api/v1/students/:studentId/status
+ * Locks or unlocks a student account and updates encrypted profile status (ADMIN).
+ */
+export async function updateStudentStatus(req: Request, res: Response): Promise<void> {
+  const studentId = String(req.params.studentId).trim();
+  const { status } = req.body as { status?: string };
+
+  if (status !== 'ACTIVE' && status !== 'SUSPENDED' && status !== 'GRADUATED') {
+    throw new AppError('status must be ACTIVE, SUSPENDED, or GRADUATED', 400, 'INVALID_REQUEST');
+  }
+
+  const student = await Student.findByPk(studentId);
+  if (!student) {
+    throw new AppError(`Student not found: ${studentId}`, 404, 'STUDENT_NOT_FOUND');
+  }
+
+  const current = safeDecryptProfile(student);
+  const nextProfile: StudentProfilePayload = {
+    ...current,
+    status,
+  };
+  const encrypted = encryptProfile(nextProfile);
+
+  await sequelize.transaction(async (t) => {
+    await student.update(
+      {
+        profileCiphertext: encrypted.ciphertext,
+        profileIv: encrypted.ivHex,
+        profileAuthTag: encrypted.authTagHex,
+      },
+      { transaction: t }
+    );
+
+    await User.update(
+      { isActive: status !== 'SUSPENDED' },
+      { where: { id: student.userId }, transaction: t }
+    );
+  });
+
+  res.status(200).json({
+    success: true,
+    data: {
+      studentId: student.studentId,
+      userId: Number(student.userId),
+      ...nextProfile,
+      createdAt: student.createdAt,
+      updatedAt: student.updatedAt,
+    },
+  });
+}
+
+/**
+ * DELETE /api/v1/students/:studentId
+ * Deletes a student and related records cleanly inside a transaction (ADMIN).
+ */
+export async function deleteStudent(req: Request, res: Response): Promise<void> {
+  const studentId = String(req.params.studentId).trim();
+  const student = await Student.findByPk(studentId);
+  if (!student) {
+    throw new AppError(`Student not found: ${studentId}`, 404, 'STUDENT_NOT_FOUND');
+  }
+
+  await sequelize.transaction(async (t) => {
+    const cards = await Card.findAll({
+      where: { studentId },
+      attributes: ['cardId'],
+      transaction: t,
+    });
+    const cardIds = cards.map((c) => c.cardId);
+
+    const orders = await Order.findAll({
+      where: { studentId },
+      attributes: ['id'],
+      transaction: t,
+    });
+    const orderIds = orders.map((o) => Number(o.id));
+
+    await Transaction.destroy({ where: { studentId }, transaction: t });
+
+    if (cardIds.length > 0 || orderIds.length > 0) {
+      const challengeOr: Record<string, unknown>[] = [];
+      if (cardIds.length > 0) challengeOr.push({ cardId: { [Op.in]: cardIds } });
+      if (orderIds.length > 0) challengeOr.push({ orderId: { [Op.in]: orderIds } });
+      await PaymentChallenge.destroy({ where: { [Op.or]: challengeOr }, transaction: t });
+    }
+
+    if (orderIds.length > 0) {
+      await OrderItem.destroy({ where: { orderId: { [Op.in]: orderIds } }, transaction: t });
+      await Order.destroy({ where: { id: { [Op.in]: orderIds } }, transaction: t });
+    }
+
+    if (cardIds.length > 0) {
+      await ApduLog.destroy({ where: { cardId: { [Op.in]: cardIds } }, transaction: t });
+      await Card.destroy({ where: { cardId: { [Op.in]: cardIds } }, transaction: t });
+    }
+
+    await Wallet.destroy({ where: { studentId }, transaction: t });
+    const userId = Number(student.userId);
+    await student.destroy({ transaction: t });
+    await User.destroy({ where: { id: userId, role: 'STUDENT' }, transaction: t });
+  });
+
+  res.status(200).json({
+    success: true,
+    data: { deleted: true },
   });
 }
 

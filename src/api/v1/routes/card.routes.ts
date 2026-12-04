@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import {
   handleChangePin,
+  handleDeleteCard,
   handleGetCardById,
   handleGetPinStatus,
   handleIssueCard,
@@ -24,6 +25,7 @@ router.get('/:id', authorizeRoles('ADMIN', 'CANTEEN_STAFF', 'STUDENT'), handleGe
 // Admin card management
 router.post('/issue', authorizeRoles('ADMIN'), handleIssueCard);
 router.patch('/:id/status', authorizeRoles('ADMIN'), handleUpdateCardStatus);
+router.delete('/:id', authorizeRoles('ADMIN'), handleDeleteCard);
 router.delete('/:id/session', authorizeRoles('ADMIN'), handleTerminateSession);
 
 // Card scanning & session reset

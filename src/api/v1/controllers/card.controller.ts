@@ -1,6 +1,6 @@
 import { Request, Response } from 'express';
 import { AppError } from '../middlewares/errorHandler';
-import { Card } from '../models';
+import { ApduLog, Card, PaymentChallenge, sequelize, Transaction } from '../models';
 import { CardStatus } from '../models/Card';
 import {
   changeCardPin,
@@ -103,6 +103,27 @@ export async function handleUpdateCardStatus(req: Request, res: Response): Promi
   res.status(200).json({
     success: true,
     data: serializeCard(card),
+  });
+}
+
+export async function handleDeleteCard(req: Request, res: Response): Promise<void> {
+  const cardId = String(req.params.id);
+  const card = await findCardOrThrow(cardId);
+
+  if (card.simulatorSessionId) {
+    await simulatorClient.terminateSession(card.simulatorSessionId).catch(() => undefined);
+  }
+
+  await sequelize.transaction(async (t) => {
+    await Transaction.update({ cardId: null }, { where: { cardId }, transaction: t });
+    await PaymentChallenge.destroy({ where: { cardId }, transaction: t });
+    await ApduLog.destroy({ where: { cardId }, transaction: t });
+    await card.destroy({ transaction: t });
+  });
+
+  res.status(200).json({
+    success: true,
+    data: { deleted: true },
   });
 }
 
