@@ -72,39 +72,101 @@ export async function sendApduCommand(params: {
 }
 
 /**
+ * Attempts to recreate a Simulator session for an existing card from Simulator's
+ * encrypted disk snapshot (keyed by cardId). If Simulator has no snapshot
+ * (session comes back as READY), cleans up the empty session and throws 404.
+ */
+async function restoreCardSessionFromSnapshot(card: Card): Promise<{
+  sessionId: string;
+  expiresAt: string | null;
+}> {
+  if (card.cardStatus === 'REVOKED') {
+    throw new AppError('Card has been revoked and cannot be restored', 409, 'CARD_REVOKED');
+  }
+
+  const recreated = await simulatorClient.createSession({
+    cardId: card.cardId,
+    profile: 'STUDENT_CARD_V1',
+    metadata: { studentId: card.studentId, restored: true },
+  });
+
+  if (recreated.status === 'READY') {
+    // No snapshot persisted on Simulator disk for this cardId
+    await simulatorClient.terminateSession(recreated.sessionId).catch(() => undefined);
+    await card.update({ simulatorStatus: 'TERMINATED' });
+    throw new AppError(
+      'Simulator session expired and no saved card snapshot was found. Please re-issue this card.',
+      404,
+      'CARD_SESSION_EXPIRED'
+    );
+  }
+
+  await card.update({
+    simulatorSessionId: recreated.sessionId,
+    simulatorStatus: recreated.status,
+    sessionExpiresAt: recreated.expiresAt ? new Date(recreated.expiresAt) : null,
+  });
+
+  return {
+    sessionId: recreated.sessionId,
+    expiresAt: recreated.expiresAt ?? null,
+  };
+}
+
+/**
  * Ensures the card's simulator session is alive and the StudentCardApplet is selected.
+ * Automatically restores the session from Simulator's encrypted snapshot if the
+ * previous in-memory session expired or was terminated.
  */
 export async function ensureAppletSelected(card: Card): Promise<string> {
-  if (!card.simulatorSessionId) {
-    throw new AppError('Card has no active simulator session', 409, 'NO_SIMULATOR_SESSION');
+  if (card.cardStatus === 'REVOKED') {
+    throw new AppError('Card has been revoked', 409, 'CARD_REVOKED');
   }
-  const sessionId = card.simulatorSessionId;
 
-  let status;
-  try {
-    status = await simulatorClient.getSessionStatus(sessionId);
-  } catch (err) {
-    if (err instanceof SimulatorError && err.code === 'SESSION_NOT_FOUND') {
-      await card.update({ simulatorStatus: 'TERMINATED' });
-      throw new AppError(
-        'Simulator session expired or simulator was restarted.',
-        404,
-        'CARD_SESSION_EXPIRED'
-      );
+  let sessionId = card.simulatorSessionId;
+  let needsSelect = false;
+  let expiresAt: string | null = null;
+
+  if (!sessionId) {
+    const restored = await restoreCardSessionFromSnapshot(card);
+    sessionId = restored.sessionId;
+    expiresAt = restored.expiresAt;
+    needsSelect = true;
+  } else {
+    let status;
+    try {
+      status = await simulatorClient.getSessionStatus(sessionId);
+    } catch (err) {
+      if (err instanceof SimulatorError && err.code === 'SESSION_NOT_FOUND') {
+        const restored = await restoreCardSessionFromSnapshot(card);
+        sessionId = restored.sessionId;
+        expiresAt = restored.expiresAt;
+        needsSelect = true;
+      } else {
+        throw err;
+      }
     }
-    throw err;
+
+    if (status) {
+      if (status.status === 'TERMINATED') {
+        const restored = await restoreCardSessionFromSnapshot(card);
+        sessionId = restored.sessionId;
+        expiresAt = restored.expiresAt;
+        needsSelect = true;
+      } else if (!status.applet?.installed) {
+        throw new AppError(
+          'Applet is not installed on this simulator session',
+          409,
+          'APPLET_NOT_INSTALLED'
+        );
+      } else {
+        expiresAt = status.expiresAt ?? null;
+        needsSelect = !status.applet.selected;
+      }
+    }
   }
 
-  if (status.status === 'TERMINATED') {
-    await card.update({ simulatorStatus: 'TERMINATED' });
-    throw new AppError('Simulator session is terminated', 409, 'CARD_SESSION_TERMINATED');
-  }
-
-  if (!status.applet?.installed) {
-    throw new AppError('Applet is not installed on this simulator session', 409, 'APPLET_NOT_INSTALLED');
-  }
-
-  if (!status.applet.selected) {
+  if (needsSelect) {
     await sendApduCommand({
       sessionId,
       cardId: card.cardId,
@@ -113,10 +175,11 @@ export async function ensureAppletSelected(card: Card): Promise<string> {
     });
   }
 
-  if (card.simulatorStatus !== 'ACTIVE' || status.expiresAt) {
+  if (card.simulatorStatus !== 'ACTIVE' || expiresAt) {
     await card.update({
+      simulatorSessionId: sessionId,
       simulatorStatus: 'ACTIVE',
-      sessionExpiresAt: status.expiresAt ? new Date(status.expiresAt) : card.sessionExpiresAt,
+      sessionExpiresAt: expiresAt ? new Date(expiresAt) : card.sessionExpiresAt,
     });
   }
 
